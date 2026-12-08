@@ -11,7 +11,7 @@
         "responseMode": "onReceived",
         "options": {}
       },
-      "id": "a1000000-0000-4000-8000-000000000001",
+      "id": "Dz6yyl4EoBCwsio0",
       "name": "Webhook Gateway",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.2,
@@ -19,7 +19,7 @@
         0,
         0
       ],
-      "webhookId": "a1000000-0000-4000-8000-0000000000aa"
+      "webhookId": "i7gWvEHL6N4WEJha"
     },
     {
       "parameters": {
@@ -45,7 +45,7 @@
         },
         "options": {}
       },
-      "id": "a1000000-0000-4000-8000-000000000002",
+      "id": "jrwH0RHczsQaVGv7",
       "name": "Secret valide",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
@@ -56,7 +56,7 @@
     },
     {
       "parameters": {},
-      "id": "a1000000-0000-4000-8000-000000000003",
+      "id": "rRtyembaNHPHm3CZ",
       "name": "Secret invalide",
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
@@ -73,7 +73,7 @@
           "queryReplacement": "={{ $json.body.event_id }}"
         }
       },
-      "id": "a1000000-0000-4000-8000-000000000004",
+      "id": "8QfLPEBrqYZixxGp",
       "name": "Reserver l'evenement",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
@@ -92,7 +92,7 @@
       "parameters": {
         "jsCode": "\nconst items = $input.all();\nreturn items.map((item) => {\n  const row = item.json;\n  const payload = row.payload || {};\n  const commits = Array.isArray(payload.commits) ? payload.commits : [];\n  const messages = commits\n    .slice(0, 10)\n    .map((c) => '- ' + String(c.message || '').split('\\n')[0])\n    .join('\\n');\n  const files = commits\n    .flatMap((c) => [].concat(c.added || [], c.modified || [], c.removed || []))\n    .slice(0, 30);\n\n  const contexte = [\n    'Depot : ' + (payload.repository?.full_name || ''),\n    'Type evenement : ' + row.event_type,\n    'Branche : ' + row.ref,\n    'Auteur : ' + row.author_login,\n    'Titre : ' + row.title,\n    'URL : ' + row.url,\n    commits.length ? 'Nombre de commits : ' + commits.length : '',\n    messages ? 'Messages de commits :\\n' + messages : '',\n    files.length ? 'Fichiers modifies :\\n' + files.join('\\n') : '',\n  ]\n    .filter(Boolean)\n    .join('\\n');\n\n  const system =\n    'Tu analyses des evenements de developpement logiciel. ' +\n    'Reponds UNIQUEMENT avec un objet JSON valide, sans texte autour ni balises, au format exact : ' +\n    '{\"category\":\"bug|feature|refactor|docs|chore\",\"urgency\":\"low|medium|high|critical\",' +\n    '\"labels\":[\"mot-clef\"],\"summary\":\"une ou deux phrases en francais\"}';\n\n  const body = {\n    model: 'mistral-small-latest',\n    temperature: 0.2,\n    messages: [\n      { role: 'system', content: system },\n      { role: 'user', content: contexte },\n    ],\n  };\n\n  return { json: { event_id: row.id, requestBody: JSON.stringify(body) } };\n});\n"
       },
-      "id": "a1000000-build",
+      "id": "0trG8BlI9z2WDObo",
       "name": "Construire la requete",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -115,7 +115,7 @@
           "timeout": 60000
         }
       },
-      "id": "a1000000-llm",
+      "id": "XmTlBT0vlW83Mr0b",
       "name": "Mistral",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
@@ -137,7 +137,7 @@
       "parameters": {
         "jsCode": "\nconst requests = $('Construire la requete').all();\nconst CATEGORIES = ['bug', 'feature', 'refactor', 'docs', 'chore'];\nconst URGENCIES = ['low', 'medium', 'high', 'critical'];\n\nreturn $input.all().map((item, index) => {\n  const eventId = requests[index]?.json?.event_id || null;\n  const content = item.json?.choices?.[0]?.message?.content || '';\n\n  let parsed = {};\n  try {\n    parsed = JSON.parse(String(content).replace(/```json/gi, '').replace(/```/g, '').trim());\n  } catch (error) {\n    parsed = {};\n  }\n\n  const category = CATEGORIES.includes(parsed.category) ? parsed.category : 'chore';\n  const urgency = URGENCIES.includes(parsed.urgency) ? parsed.urgency : 'medium';\n  const labels = Array.isArray(parsed.labels)\n    ? parsed.labels.filter((l) => typeof l === 'string' && l.trim()).map((l) => l.trim().slice(0, 40)).slice(0, 8)\n    : [];\n  const summary =\n    typeof parsed.summary === 'string' && parsed.summary.trim()\n      ? parsed.summary.trim().slice(0, 500)\n      : 'Analyse indisponible.';\n\n  return {\n    json: {\n      event_id: eventId,\n      category,\n      urgency,\n      labelsCsv: labels.join(','),\n      summary,\n      model: 'mistral-small-latest',\n    },\n  };\n});\n"
       },
-      "id": "a1000000-validate",
+      "id": "tT9paspfiHGYWBv5",
       "name": "Valider l'analyse",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -154,7 +154,7 @@
           "queryReplacement": "={{ $json.event_id }},{{ $json.category }},{{ $json.urgency }},{{ $json.labelsCsv }},{{ $json.summary }},{{ $json.model }}"
         }
       },
-      "id": "a1000000-upsert",
+      "id": "fQhWmkDHArakS4N0",
       "name": "Enregistrer l'analyse",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
@@ -177,7 +177,7 @@
           "queryReplacement": "={{ $json.event_id }}"
         }
       },
-      "id": "a1000000-close",
+      "id": "lG9schQsbNOnYzn7",
       "name": "Cloturer evenement",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
@@ -200,7 +200,7 @@
           "queryReplacement": "={{ $json.id }}"
         }
       },
-      "id": "a1000000-0000-4000-8000-0000000000e1-dest",
+      "id": "OmHxks0kNctpIprU",
       "name": "Destinataires",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
@@ -219,7 +219,7 @@
       "parameters": {
         "jsCode": "\nconst DASHBOARD_URL = $env.DASHBOARD_URL || 'http://localhost:4200';\n\n// title et summary viennent d'un utilisateur et d'un LLM : tout est echappe.\nfunction esc(value) {\n  return String(value ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;')\n    .replace(/'/g, '&#39;');\n}\n\nreturn $input.all().map((item) => {\n  const r = item.json;\n  const labels = Array.isArray(r.labels) ? r.labels : [];\n\n  const html = [\n    '<h2>Nouvelle analyse GitWatch</h2>',\n    '<p><strong>Depot :</strong> ' + esc(r.repo_full_name) + '</p>',\n    '<p><strong>Evenement :</strong> ' + esc(r.event_type) + ' sur ' + esc(r.ref) + '</p>',\n    '<p><strong>Auteur :</strong> ' + esc(r.author_login) + '</p>',\n    '<p><strong>Categorie :</strong> ' + esc(r.category) + ' &middot; <strong>Urgence :</strong> ' + esc(r.urgency) + '</p>',\n    labels.length ? '<p><strong>Labels :</strong> ' + labels.map(esc).join(', ') + '</p>' : '',\n    '<p>' + esc(r.summary) + '</p>',\n    '<p><a href=\"' + esc(r.url) + '\">Voir sur GitHub</a> &middot; ' +\n      '<a href=\"' + esc(DASHBOARD_URL) + '\">Ouvrir le dashboard</a></p>',\n  ].filter(Boolean).join('\\n');\n\n  return {\n    json: {\n      event_id: r.event_id,\n      to: r.email,\n      toName: r.display_name,\n      subject: '[GitWatch] ' + r.urgency + ' - ' + r.repo_full_name + ' : ' + r.title,\n      html,\n    },\n  };\n});\n"
       },
-      "id": "a1000000-0000-4000-8000-0000000000e1-prep",
+      "id": "I5kQl7nGYMw1Lvnq",
       "name": "Preparer email",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -238,7 +238,7 @@
         "sendHTML": true,
         "htmlContent": "={{ $json.html }}"
       },
-      "id": "a1000000-0000-4000-8000-0000000000e1-brevo",
+      "id": "gEkYjoZab1nh3f9v",
       "name": "Brevo",
       "type": "n8n-nodes-base.sendInBlue",
       "typeVersion": 1.1,
@@ -265,7 +265,7 @@
           "queryReplacement": "={{ $('Preparer email').item.json.event_id }}"
         }
       },
-      "id": "a1000000-0000-4000-8000-0000000000e1-release",
+      "id": "C9eq49NArGY6q54U",
       "name": "Liberer la notification",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
