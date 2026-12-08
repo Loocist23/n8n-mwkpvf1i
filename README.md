@@ -85,6 +85,39 @@ Trois credentials sont nécessaires :
 Après import, publier les workflows (`n8n publish:workflow --id=<id>`) puis
 redémarrer n8n pour que les webhooks soient enregistrés.
 
+## Notifications e-mail
+
+Après chaque analyse, le workflow interroge `public.claim_event_notification(event_id)`
+et envoie un e-mail par destinataire renvoyé.
+
+Prérequis : la migration `20261208200000_email_notifications.sql` doit être appliquée
+sur Supabase. Elle crée `analyses.notified_at` et les deux fonctions. Sans elle,
+l'étape « Destinataires » échoue.
+
+| Étape | Rôle |
+|---|---|
+| `Destinataires` | `claim_event_notification` : renvoie les destinataires et marque l'analyse comme notifiée, atomiquement |
+| `Preparer email` | objet et corps HTML, toutes les valeurs échappées |
+| `Brevo` | envoi, 2 tentatives |
+| `Liberer la notification` | branche d'erreur : `release_event_notification`, pour qu'un réessai soit possible |
+
+**0 ligne renvoyée = ne rien envoyer.** C'est le cas normal quand le seuil d'urgence
+n'est pas atteint, quand les notifications sont désactivées, ou quand l'analyse a déjà
+été notifiée. Ce n'est pas une erreur, et il ne faut pas rappeler la fonction pour
+« vérifier » : le premier appel consomme la notification.
+
+Fournisseur : **Brevo** (nœud natif n8n, 300 e-mails/jour en gratuit). Il faut :
+
+- un credential n8n `GitWatch Brevo` de type `brevoApi`, contenant la clé API
+- `MAIL_FROM` dans le `.env`, correspondant à un expéditeur vérifié chez Brevo
+- `DASHBOARD_URL` dans le `.env`, pour le lien du corps de l'e-mail
+
+Vérifier que le rôle `n8n_worker` peut exécuter les fonctions :
+
+```sql
+select has_function_privilege('n8n_worker', 'public.claim_event_notification(uuid)', 'execute');
+```
+
 ## Gateway
 
 Voir [`gateway/README.md`](gateway/README.md) pour le détail. En résumé :

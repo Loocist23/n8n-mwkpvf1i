@@ -129,17 +129,105 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "update public.events\nset status = 'done', analysis_error = null\nwhere id = $1::uuid",
+        "query": "update public.events\nset status = 'done', analysis_error = null\nwhere id = $1::uuid\nreturning id",
         "options": {
           "queryReplacement": "={{ $json.event_id }}"
         }
       },
       "id": "b2000000-close",
-      "name": "Cloturer l'evenement",
+      "name": "Cloturer evenement",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
         1320,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "kXxI2tOsqPsM104I",
+          "name": "GitWatch app - Postgres n8n_worker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select n.*, $1::uuid as event_id\nfrom public.claim_event_notification($1::uuid) as n",
+        "options": {
+          "queryReplacement": "={{ $json.id }}"
+        }
+      },
+      "id": "b2000000-0000-4000-8000-0000000000e1-dest",
+      "name": "Destinataires",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1540,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "kXxI2tOsqPsM104I",
+          "name": "GitWatch app - Postgres n8n_worker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst DASHBOARD_URL = $env.DASHBOARD_URL || 'http://localhost:4200';\n\n// title et summary viennent d'un utilisateur et d'un LLM : tout est echappe.\nfunction esc(value) {\n  return String(value ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;')\n    .replace(/'/g, '&#39;');\n}\n\nreturn $input.all().map((item) => {\n  const r = item.json;\n  const labels = Array.isArray(r.labels) ? r.labels : [];\n\n  const html = [\n    '<h2>Nouvelle analyse GitWatch</h2>',\n    '<p><strong>Depot :</strong> ' + esc(r.repo_full_name) + '</p>',\n    '<p><strong>Evenement :</strong> ' + esc(r.event_type) + ' sur ' + esc(r.ref) + '</p>',\n    '<p><strong>Auteur :</strong> ' + esc(r.author_login) + '</p>',\n    '<p><strong>Categorie :</strong> ' + esc(r.category) + ' &middot; <strong>Urgence :</strong> ' + esc(r.urgency) + '</p>',\n    labels.length ? '<p><strong>Labels :</strong> ' + labels.map(esc).join(', ') + '</p>' : '',\n    '<p>' + esc(r.summary) + '</p>',\n    '<p><a href=\"' + esc(r.url) + '\">Voir sur GitHub</a> &middot; ' +\n      '<a href=\"' + esc(DASHBOARD_URL) + '\">Ouvrir le dashboard</a></p>',\n  ].filter(Boolean).join('\\n');\n\n  return {\n    json: {\n      event_id: r.event_id,\n      to: r.email,\n      toName: r.display_name,\n      subject: '[GitWatch] ' + r.urgency + ' - ' + r.repo_full_name + ' : ' + r.title,\n      html,\n    },\n  };\n});\n"
+      },
+      "id": "b2000000-0000-4000-8000-0000000000e1-prep",
+      "name": "Preparer email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "email",
+        "operation": "send",
+        "sender": "={{ $env.MAIL_FROM }}",
+        "recipients": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "sendHTML": true,
+        "htmlContent": "={{ $json.html }}"
+      },
+      "id": "b2000000-0000-4000-8000-0000000000e1-brevo",
+      "name": "Brevo",
+      "type": "n8n-nodes-base.brevo",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        0
+      ],
+      "credentials": {
+        "brevoApi": {
+          "id": "A_CONFIGURER",
+          "name": "GitWatch Brevo"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select public.release_event_notification($1::uuid)",
+        "options": {
+          "queryReplacement": "={{ $('Preparer email').item.json.event_id }}"
+        }
+      },
+      "id": "b2000000-0000-4000-8000-0000000000e1-release",
+      "name": "Liberer la notification",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        2200,
         0
       ],
       "credentials": {
@@ -211,6 +299,51 @@
         [
           {
             "node": "Cloturer l'evenement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cloturer evenement": {
+      "main": [
+        [
+          {
+            "node": "Destinataires",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Destinataires": {
+      "main": [
+        [
+          {
+            "node": "Preparer email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparer email": {
+      "main": [
+        [
+          {
+            "node": "Brevo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Brevo": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Liberer la notification",
             "type": "main",
             "index": 0
           }
