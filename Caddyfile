@@ -1,5 +1,13 @@
+# Seul le webhook d'analyse est exposé sur Internet. L'éditeur n8n n'est pas
+# joignable de l'extérieur : on y accède par tunnel SSH (voir README).
 gitwatch-n8n.devaz.fr {
-	reverse_proxy n8n:5678
+	@webhooks path /webhook/*
+	handle @webhooks {
+		reverse_proxy n8n:5678
+	}
+	handle {
+		respond 404
+	}
 }
 
 gitwatch-gateway.devaz.fr {
