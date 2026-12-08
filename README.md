@@ -118,22 +118,34 @@ Vérifier que le rôle `n8n_worker` peut exécuter les fonctions :
 select has_function_privilege('n8n_worker', 'public.claim_event_notification(uuid)', 'execute');
 ```
 
-### Accéder à l'éditeur n8n
+### n8n en mode headless
 
-L'éditeur n'est **pas** exposé sur Internet : Caddy ne laisse passer que
-`/webhook/*` sur `gitwatch-n8n.<domaine>`, tout le reste répond `404`. Il
-contient les credentials Postgres, Mistral et Brevo, il n'a pas à être joignable
-publiquement.
+n8n tourne en **moteur seul** : `N8N_DISABLE_UI=true`. Le `FrontendService` et
+les contrôleurs réservés à l'interface ne sont pas chargés, la racine répond
+`404`. Il n'y a donc aucun éditeur web, ni sur Internet ni ailleurs.
 
-On y accède par tunnel SSH :
+Côté réseau, Caddy ne laisse de toute façon passer que `/webhook/*` sur
+`gitwatch-n8n.<domaine>` ; tout le reste répond `404`. Défense en profondeur :
+même si l'UI était réactivée, elle ne serait pas joignable.
+
+Conséquence pratique : les workflows ne se modifient plus dans un navigateur.
+Ils se gèrent par CLI, dans le conteneur :
+
+```bash
+docker compose exec -T n8n n8n import:workflow --input=/tmp/wf.json --userId=<id>
+docker compose exec -T n8n n8n publish:workflow --id=<workflowId>
+docker compose exec -T n8n n8n export:workflow --all --output=/tmp/export.json
+```
+
+L'API REST reste disponible en interne, accessible par tunnel SSH si besoin :
 
 ```bash
 ssh -N -L 5678:localhost:5678 vps8gb
 ```
 
-puis <http://localhost:5678> dans le navigateur. Le compte owner est celui créé
-au tout premier démarrage ; ne pas le perdre, il n'y a pas de récupération par
-e-mail sans serveur SMTP configuré.
+Les credentials, eux, ont été créés une fois pour toutes et vivent chiffrés dans
+le schéma `n8n` de Supabase. Les modifier suppose de repasser par l'API REST ou
+d'importer un fichier de credentials.
 
 ## Gateway
 
