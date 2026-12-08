@@ -52,5 +52,9 @@ jobs:
           git fetch --prune origin
           git reset --hard origin/main
           docker compose up -d --build
+          # Le Caddyfile est monte en fichier unique : apres un git reset --hard
+          # le fichier est remplace par un nouvel inode et le conteneur garde
+          # l'ancien. Un redemarrage force la relecture.
+          docker compose restart caddy
           docker compose ps
           REMOTE

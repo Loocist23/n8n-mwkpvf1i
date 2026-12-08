@@ -118,6 +118,23 @@ Vérifier que le rôle `n8n_worker` peut exécuter les fonctions :
 select has_function_privilege('n8n_worker', 'public.claim_event_notification(uuid)', 'execute');
 ```
 
+### Accéder à l'éditeur n8n
+
+L'éditeur n'est **pas** exposé sur Internet : Caddy ne laisse passer que
+`/webhook/*` sur `gitwatch-n8n.<domaine>`, tout le reste répond `404`. Il
+contient les credentials Postgres, Mistral et Brevo, il n'a pas à être joignable
+publiquement.
+
+On y accède par tunnel SSH :
+
+```bash
+ssh -N -L 5678:localhost:5678 vps8gb
+```
+
+puis <http://localhost:5678> dans le navigateur. Le compte owner est celui créé
+au tout premier démarrage ; ne pas le perdre, il n'y a pas de récupération par
+e-mail sans serveur SMTP configuré.
+
 ## Gateway
 
 Voir [`gateway/README.md`](gateway/README.md) pour le détail. En résumé :
