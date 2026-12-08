@@ -49,10 +49,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validation JSON
+      - name: Validation JSON et structure
         run: |
           set -e
-          for f in n8n/workflows/*.json; do
-            python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f"
-            echo "OK $f"
-          done
+          python3 - <<'PY'
+          import glob, json, sys
+
+          erreurs = 0
+          for chemin in sorted(glob.glob('n8n/workflows/*.json')):
+              wf = json.load(open(chemin))
+              noms = {n['name'] for n in wf['nodes']}
+              problemes = []
+
+              for source, sorties in wf.get('connections', {}).items():
+                  if source not in noms:
+                      problemes.append('source inconnue : ' + source)
+                  for branches in sorties.values():
+                      for links in branches:
+                          for link in links:
+                              if link['node'] not in noms:
+                                  problemes.append('cible inconnue : ' + link['node'])
+
+              if problemes:
+                  erreurs += 1
+                  print('ECHEC ' + chemin)
+                  for p in problemes:
+                      print('  ' + p)
+              else:
+                  print('OK ' + chemin + ' (' + str(len(wf['nodes'])) + ' noeuds)')
+
+          sys.exit(1 if erreurs else 0)
+          PY
