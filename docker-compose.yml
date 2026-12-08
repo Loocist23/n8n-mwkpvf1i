@@ -29,6 +29,10 @@ services:
       # d'en rouvrir une par requête.
       DB_POSTGRESDB_POOL_SIZE: "10"
       N8N_DIAGNOSTICS_ENABLED: "false"
+      # n8n tourne en moteur seul : aucune interface web n'est servie.
+      # Les workflows se gerent par CLI (import/publish) ou par l'API REST
+      # via tunnel SSH. Les webhooks restent actifs.
+      N8N_DISABLE_UI: "true"
     volumes:
       - n8n_data:/home/node/.n8n
     networks: [gitwatch]
