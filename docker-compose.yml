@@ -1,0 +1,49 @@
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [gitwatch]
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.45.7
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # N8N_WEBHOOK_URL sert à la fois de base URL des webhooks et d'URL de l'éditeur.
+      # On le force ici : dans le .env partagé, cette variable porte l'URL du webhook
+      # d'analyse destinée à la Gateway.
+      N8N_WEBHOOK_URL: https://gitwatch-n8n.devaz.fr/
+      N8N_EDITOR_BASE_URL: https://gitwatch-n8n.devaz.fr
+      # Le workflow d'analyse lit le secret partagé via {{ $env.N8N_SHARED_SECRET }},
+      # ce qui évite de le stocker en clair dans le workflow.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # Le VPS est à Singapour et Supabase à Francfort (~207 ms de RTT) :
+      # chaque nouvelle connexion coûte ~1,4 s. Un pool plus large évite
+      # d'en rouvrir une par requête.
+      DB_POSTGRESDB_POOL_SIZE: "10"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks: [gitwatch]
+
+  gateway:
+    build: ./gateway
+    restart: unless-stopped
+    env_file: .env
+    networks: [gitwatch]
+    depends_on: [caddy]
+
+volumes:
+  caddy_data:
+  caddy_config:
+  n8n_data:
+
+networks:
+  gitwatch:

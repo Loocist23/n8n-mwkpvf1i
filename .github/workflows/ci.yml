@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  gateway:
+    name: Gateway — typage et build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gateway/package-lock.json
+      - name: Installation
+        run: npm ci
+      - name: Vérification TypeScript
+        run: npx tsc -p tsconfig.json --noEmit
+      - name: Build
+        run: npm run build
+
+  stack:
+    name: Docker, compose et Caddyfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build de l'image Gateway
+        run: docker build -t gitwatch-gateway:ci ./gateway
+      - name: Validation du docker-compose
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+      - name: Validation du Caddyfile
+        run: |
+          docker run --rm \
+            -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2 caddy validate --config /etc/caddy/Caddyfile
+
+  workflows:
+    name: Workflows n8n
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validation JSON
+        run: |
+          set -e
+          for f in n8n/workflows/*.json; do
+            python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f"
+            echo "OK $f"
+          done

@@ -1,0 +1,243 @@
+{
+  "name": "GitWatch - Rattrapage des evenements en attente",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "b2000000-0000-4000-8000-000000000001",
+      "name": "Toutes les 10 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update public.events\nset analysis_attempts = analysis_attempts + 1\nwhere id in (\n  select id from public.events\n  where status = 'pending' and analysis_attempts < 3\n  order by received_at\n  limit 20\n)\nreturning id, tenant_id, repository_id, event_type, ref, author_login, title, url, payload",
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000002",
+      "name": "Reserver les evenements en attente",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "kXxI2tOsqPsM104I",
+          "name": "GitWatch app - Postgres n8n_worker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst items = $input.all();\nreturn items.map((item) => {\n  const row = item.json;\n  const payload = row.payload || {};\n  const commits = Array.isArray(payload.commits) ? payload.commits : [];\n  const messages = commits\n    .slice(0, 10)\n    .map((c) => '- ' + String(c.message || '').split('\\n')[0])\n    .join('\\n');\n  const files = commits\n    .flatMap((c) => [].concat(c.added || [], c.modified || [], c.removed || []))\n    .slice(0, 30);\n\n  const contexte = [\n    'Depot : ' + (payload.repository?.full_name || ''),\n    'Type evenement : ' + row.event_type,\n    'Branche : ' + row.ref,\n    'Auteur : ' + row.author_login,\n    'Titre : ' + row.title,\n    'URL : ' + row.url,\n    commits.length ? 'Nombre de commits : ' + commits.length : '',\n    messages ? 'Messages de commits :\\n' + messages : '',\n    files.length ? 'Fichiers modifies :\\n' + files.join('\\n') : '',\n  ]\n    .filter(Boolean)\n    .join('\\n');\n\n  const system =\n    'Tu analyses des evenements de developpement logiciel. ' +\n    'Reponds UNIQUEMENT avec un objet JSON valide, sans texte autour ni balises, au format exact : ' +\n    '{\"category\":\"bug|feature|refactor|docs|chore\",\"urgency\":\"low|medium|high|critical\",' +\n    '\"labels\":[\"mot-clef\"],\"summary\":\"une ou deux phrases en francais\"}';\n\n  const body = {\n    model: 'mistral-small-latest',\n    temperature: 0.2,\n    messages: [\n      { role: 'system', content: system },\n      { role: 'user', content: contexte },\n    ],\n  };\n\n  return { json: { event_id: row.id, requestBody: JSON.stringify(body) } };\n});\n"
+      },
+      "id": "b2000000-build",
+      "name": "Construire la requete",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.mistral.ai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.requestBody }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "b2000000-llm",
+      "name": "Mistral",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ruToMETdEQaASDEb",
+          "name": "Mistral API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst requests = $('Construire la requete').all();\nconst CATEGORIES = ['bug', 'feature', 'refactor', 'docs', 'chore'];\nconst URGENCIES = ['low', 'medium', 'high', 'critical'];\n\nreturn $input.all().map((item, index) => {\n  const eventId = requests[index]?.json?.event_id || null;\n  const content = item.json?.choices?.[0]?.message?.content || '';\n\n  let parsed = {};\n  try {\n    parsed = JSON.parse(String(content).replace(/```json/gi, '').replace(/```/g, '').trim());\n  } catch (error) {\n    parsed = {};\n  }\n\n  const category = CATEGORIES.includes(parsed.category) ? parsed.category : 'chore';\n  const urgency = URGENCIES.includes(parsed.urgency) ? parsed.urgency : 'medium';\n  const labels = Array.isArray(parsed.labels)\n    ? parsed.labels.filter((l) => typeof l === 'string' && l.trim()).map((l) => l.trim().slice(0, 40)).slice(0, 8)\n    : [];\n  const summary =\n    typeof parsed.summary === 'string' && parsed.summary.trim()\n      ? parsed.summary.trim().slice(0, 500)\n      : 'Analyse indisponible.';\n\n  return {\n    json: {\n      event_id: eventId,\n      category,\n      urgency,\n      labelsCsv: labels.join(','),\n      summary,\n      model: 'mistral-small-latest',\n    },\n  };\n});\n"
+      },
+      "id": "b2000000-validate",
+      "name": "Valider l'analyse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into public.analyses (event_id, tenant_id, category, urgency, labels, summary, model)\nselect e.id, e.tenant_id, $2::public.event_category, $3::public.urgency_level,\n       case when $4 = '' then '{}'::text[] else string_to_array($4, ',') end,\n       $5, $6\nfrom public.events e\nwhere e.id = $1::uuid\non conflict (event_id) do update set\n  category = excluded.category,\n  urgency  = excluded.urgency,\n  labels   = excluded.labels,\n  summary  = excluded.summary,\n  model    = excluded.model\nreturning event_id",
+        "options": {
+          "queryReplacement": "={{ $json.event_id }},{{ $json.category }},{{ $json.urgency }},{{ $json.labelsCsv }},{{ $json.summary }},{{ $json.model }}"
+        }
+      },
+      "id": "b2000000-upsert",
+      "name": "Enregistrer l'analyse",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1100,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "kXxI2tOsqPsM104I",
+          "name": "GitWatch app - Postgres n8n_worker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update public.events\nset status = 'done', analysis_error = null\nwhere id = $1::uuid",
+        "options": {
+          "queryReplacement": "={{ $json.event_id }}"
+        }
+      },
+      "id": "b2000000-close",
+      "name": "Cloturer l'evenement",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1320,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "kXxI2tOsqPsM104I",
+          "name": "GitWatch app - Postgres n8n_worker"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Toutes les 10 minutes": {
+      "main": [
+        [
+          {
+            "node": "Reserver les evenements en attente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reserver les evenements en attente": {
+      "main": [
+        [
+          {
+            "node": "Construire la requete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Construire la requete": {
+      "main": [
+        [
+          {
+            "node": "Mistral",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mistral": {
+      "main": [
+        [
+          {
+            "node": "Valider l'analyse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valider l'analyse": {
+      "main": [
+        [
+          {
+            "node": "Enregistrer l'analyse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enregistrer l'analyse": {
+      "main": [
+        [
+          {
+            "node": "Cloturer l'evenement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": {
+    "node:Toutes les 10 minutes": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "activeVersionId": "5b6452f4-68c9-4c0f-8363-2ac7cb7c8626",
+  "versionCounter": 1,
+  "triggerCount": 1,
+  "sourceWorkflowId": null,
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}

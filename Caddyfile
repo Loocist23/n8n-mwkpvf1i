@@ -1,0 +1,7 @@
+gitwatch-n8n.devaz.fr {
+	reverse_proxy n8n:5678
+}
+
+gitwatch-gateway.devaz.fr {
+	reverse_proxy gateway:3000
+}
