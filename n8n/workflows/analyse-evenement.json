@@ -240,15 +240,15 @@
       },
       "id": "a1000000-0000-4000-8000-0000000000e1-brevo",
       "name": "Brevo",
-      "type": "n8n-nodes-base.brevo",
+      "type": "n8n-nodes-base.sendInBlue",
       "typeVersion": 1.1,
       "position": [
         2200,
         0
       ],
       "credentials": {
-        "brevoApi": {
-          "id": "q2cfUEs3D2CgnZNX",
+        "sendInBlueApi": {
+          "id": "78zzOHra9GqygAy1",
           "name": "GitWatch Brevo"
         }
       },
