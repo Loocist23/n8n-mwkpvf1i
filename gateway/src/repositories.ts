@@ -3,6 +3,7 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify
 import { bearerToken } from './auth.js';
 import { env } from './env.js';
 import { fail } from './errors.js';
+import { createRepositoryWebhook } from './github.js';
 import { supabase } from './supabase.js';
 import { isUuid } from './uuid.js';
 
@@ -10,6 +11,8 @@ const FULL_NAME_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9._/-]+$/;
 const FULL_NAME_MAX = 140;
 const BRANCH_MAX = 200;
+// Un jeton GitHub fait quelques dizaines de caractères : au-delà, c'est une erreur de saisie.
+const GITHUB_TOKEN_MAX = 512;
 
 // Limites alignées sur src/app/core/data/plans.ts du front.
 const PLAN_LIMITS: Record<string, number | null> = { free: 3, pro: 20, team: null };
@@ -114,6 +117,7 @@ export function registerRepositoryRoutes(app: FastifyInstance): void {
       fullName?: unknown;
       defaultBranch?: unknown;
       tenantId?: unknown;
+      githubToken?: unknown;
     };
     const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
     if (!fullName || fullName.length > FULL_NAME_MAX || !FULL_NAME_PATTERN.test(fullName)) {
@@ -127,6 +131,22 @@ export function registerRepositoryRoutes(app: FastifyInstance): void {
       if (trimmed.length > 0) {
         if (trimmed.length > BRANCH_MAX || !BRANCH_PATTERN.test(trimmed)) return fail(reply, 400, 'INVALID_BODY');
         defaultBranch = trimmed;
+      }
+    }
+
+    // Jeton GitHub facultatif : s'il est fourni, le webhook est créé chez GitHub.
+    // Il ne sert qu'à cet appel : ni stocké en base, ni journalisé.
+    let githubToken: string | null = null;
+    if (body.githubToken !== undefined && body.githubToken !== null) {
+      if (typeof body.githubToken !== 'string') {
+        return fail(reply, 400, 'INVALID_BODY', 'Jeton GitHub invalide.');
+      }
+      const trimmedToken = body.githubToken.trim();
+      if (trimmedToken.length > 0) {
+        if (trimmedToken.length > GITHUB_TOKEN_MAX) {
+          return fail(reply, 400, 'INVALID_BODY', 'Jeton GitHub invalide.');
+        }
+        githubToken = trimmedToken;
       }
     }
 
@@ -208,6 +228,39 @@ export function registerRepositoryRoutes(app: FastifyInstance): void {
       'dépôt ajouté',
     );
 
+    const webhookUrl = `${publicBaseUrl(request)}/webhooks/github/${created.id}`;
+    const webhook: {
+      url: string;
+      secret: string;
+      contentType: string;
+      events: string[];
+      created?: boolean;
+      error?: string;
+    } = {
+      url: webhookUrl,
+      secret,
+      contentType: 'application/json',
+      events: ['push', 'pull_request', 'create'],
+    };
+
+    // Création du webhook chez GitHub, uniquement si l'utilisateur a fourni un jeton.
+    // Un refus de GitHub ne remet pas en cause le dépôt : l'URL et le secret restent
+    // renvoyés pour une configuration manuelle.
+    if (githubToken) {
+      const result = await createRepositoryWebhook({
+        token: githubToken,
+        fullName,
+        webhookUrl,
+        secret,
+      });
+      webhook.created = result.created;
+      if (!result.created) webhook.error = result.error;
+      request.log.info(
+        { repositoryId: created.id, webhookCreated: result.created },
+        result.created ? 'webhook GitHub créé' : 'webhook GitHub non créé',
+      );
+    }
+
     return reply.code(201).send({
       repository: {
         id: created.id,
@@ -215,12 +268,7 @@ export function registerRepositoryRoutes(app: FastifyInstance): void {
         defaultBranch: created.default_branch,
         webhookStatus: created.webhook_status,
       },
-      webhook: {
-        url: `${publicBaseUrl(request)}/webhooks/github/${created.id}`,
-        secret,
-        contentType: 'application/json',
-        events: ['push', 'pull_request', 'create'],
-      },
+      webhook,
     });
   });
 }

@@ -54,8 +54,10 @@ il l'indique alors avec `tenantId`.
 curl -X POST https://gitwatch-gateway.devaz.fr/repositories \
   -H "Authorization: Bearer <access_token Supabase>" \
   -H "Content-Type: application/json" \
-  -d '{"fullName":"owner/repo","defaultBranch":"main","tenantId":"<uuid de l’espace>"}'
+  -d '{"fullName":"owner/repo","defaultBranch":"main","tenantId":"<uuid de l’espace>","githubToken":"<jeton GitHub>"}'
 ```
+
+`tenantId` et `githubToken` sont facultatifs.
 
 ### Choix de l'espace de travail
 
@@ -70,6 +72,27 @@ curl -X POST https://gitwatch-gateway.devaz.fr/repositories \
   choisir un au hasard.
 
 Un utilisateur à un seul espace n'a donc rien à changer.
+
+### Création automatique du webhook GitHub
+
+`githubToken` (facultatif) est un jeton OAuth GitHub portant le droit **`write:repo_hook`**.
+Quand il est fourni, la Gateway crée le webhook après l'enregistrement du dépôt :
+
+```http
+POST https://api.github.com/repos/{owner}/{repo}/hooks
+```
+
+avec l'URL `/webhooks/github/<repositoryId>`, le secret généré, `content_type: json` et les
+événements `push`, `pull_request`, `create`. GitHub envoie ensuite un `ping` : c'est lui qui passe
+`repositories.webhook_status` à `ok`, la Gateway n'a rien à faire.
+
+Un refus de GitHub **ne fait pas échouer l'ajout du dépôt** : la réponse reste `201`, avec
+`webhook.created: false` et `webhook.error` en français (jeton invalide, droit manquant, dépôt
+inaccessible, webhook déjà présent, limite d'appels atteinte). L'URL et le secret restent renvoyés
+pour une configuration manuelle.
+
+Le jeton ne sert qu'à cet appel : il n'est **ni stocké en base, ni journalisé**, et il n'apparaît
+dans aucune réponse.
 
 Réponse `201` : le dépôt créé, l'URL du webhook GitHub et son secret. Le secret
 n'est renvoyé qu'ici, il n'est jamais relisible ni journalisé.
@@ -86,14 +109,32 @@ n'est renvoyé qu'ici, il n'est jamais relisible ni journalisé.
     "url": "https://gitwatch-gateway.devaz.fr/webhooks/github/<id>",
     "secret": "…",
     "contentType": "application/json",
-    "events": ["push", "pull_request", "create"]
+    "events": ["push", "pull_request", "create"],
+    "created": true
   }
 }
 ```
 
+Si GitHub refuse la création, `created` vaut `false` et `error` porte le motif :
+
+```json
+{
+  "webhook": {
+    "url": "https://gitwatch-gateway.devaz.fr/webhooks/github/<id>",
+    "secret": "…",
+    "contentType": "application/json",
+    "events": ["push", "pull_request", "create"],
+    "created": false,
+    "error": "Jeton GitHub insuffisant : le droit « write:repo_hook » est requis."
+  }
+}
+```
+
+`created` est absent quand aucun `githubToken` n'est fourni : rien n'a été tenté.
+
 | Statut | Code | Cas |
 |---|---|---|
-| 400 | `INVALID_BODY` | `fullName` absent ou mal formé, `tenantId` mal formé, ou espace ambigu |
+| 400 | `INVALID_BODY` | `fullName` absent ou mal formé, `tenantId` mal formé, espace ambigu ou `githubToken` mal formé |
 | 401 | `UNAUTHENTICATED` | JWT absent, invalide ou expiré |
 | 403 | `FORBIDDEN` | l'utilisateur n'est ni owner ni admin de l'espace visé |
 | 403 | `PLAN_LIMIT` | limite de dépôts du plan de cet espace atteinte |
