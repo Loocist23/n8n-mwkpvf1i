@@ -13,3 +13,19 @@ gitwatch-n8n.devaz.fr {
 gitwatch-gateway.devaz.fr {
 	reverse_proxy gateway:3000
 }
+
+aihub.devaz.fr {
+	encode zstd gzip
+
+	handle_path /knowledge/* {
+		reverse_proxy knowledge:7802
+	}
+
+	handle /mcp* {
+		reverse_proxy artifacts:7801
+	}
+
+	handle {
+		reverse_proxy artifacts:7801
+	}
+}
