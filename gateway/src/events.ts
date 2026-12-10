@@ -3,8 +3,7 @@ import { bearerToken } from './auth.js';
 import { fail } from './errors.js';
 import { triggerN8n } from './n8n.js';
 import { supabase } from './supabase.js';
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from './uuid.js';
 
 // Tentatives cumulées par événement. L'incrément se fait au moment de l'analyse,
 // pas ici : relancer ne remet pas le compteur à zéro.
@@ -31,7 +30,7 @@ export function registerEventRoutes(app: FastifyInstance): void {
     const eventId = request.params.id;
 
     // Un identifiant mal formé est traité comme un événement inconnu.
-    if (!UUID_PATTERN.test(eventId)) return fail(reply, 404, 'NOT_FOUND');
+    if (!isUuid(eventId)) return fail(reply, 404, 'NOT_FOUND');
 
     const { data: event, error: eventError } = await supabase
       .from('events')
@@ -45,20 +44,29 @@ export function registerEventRoutes(app: FastifyInstance): void {
     }
     if (!event) return fail(reply, 404, 'NOT_FOUND');
 
-    // N'importe quel rôle du tenant suffit pour relancer. Un événement d'un autre
-    // tenant répond 404, comme s'il n'existait pas.
+    // Un événement d'un autre tenant répond 404, comme s'il n'existait pas.
     const { data: membership, error: memberError } = await supabase
       .from('tenant_members')
-      .select('tenant_id')
+      .select('role')
       .eq('user_id', userId)
       .eq('tenant_id', event.tenant_id)
-      .maybeSingle<{ tenant_id: string }>();
+      .maybeSingle<{ role: string }>();
 
     if (memberError) {
       request.log.error({ userId, err: memberError.message }, 'lecture des appartenances impossible');
       return fail(reply, 500, 'INTERNAL');
     }
     if (!membership) return fail(reply, 404, 'NOT_FOUND');
+
+    // Un `member` est en lecture seule : le front masque le bouton, la Gateway le refuse.
+    if (membership.role !== 'owner' && membership.role !== 'admin') {
+      return fail(
+        reply,
+        403,
+        'FORBIDDEN',
+        'Seuls le propriétaire et les administrateurs peuvent relancer une analyse.',
+      );
+    }
 
     if (event.status !== 'failed') return fail(reply, 409, 'NOT_RETRYABLE');
     if ((event.analysis_attempts ?? 0) >= MAX_ANALYSIS_ATTEMPTS) return fail(reply, 429, 'RETRY_LIMIT');

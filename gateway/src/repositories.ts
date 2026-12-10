@@ -4,6 +4,7 @@ import { bearerToken } from './auth.js';
 import { env } from './env.js';
 import { fail } from './errors.js';
 import { supabase } from './supabase.js';
+import { isUuid } from './uuid.js';
 
 const FULL_NAME_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9._/-]+$/;
@@ -12,6 +13,63 @@ const BRANCH_MAX = 200;
 
 // Limites alignées sur src/app/core/data/plans.ts du front.
 const PLAN_LIMITS: Record<string, number | null> = { free: 3, pro: 20, team: null };
+
+interface Membership {
+  tenant_id: string;
+  role: string;
+}
+
+type TenantResolution =
+  | { readonly ok: true; readonly tenantId: string }
+  | {
+      readonly ok: false;
+      readonly status: 400 | 403;
+      readonly code: 'INVALID_BODY' | 'FORBIDDEN';
+      readonly message?: string;
+    };
+
+/**
+ * Espace de travail visé par l'ajout d'un dépôt.
+ *
+ * Un utilisateur peut appartenir à plusieurs espaces : `tenantId` (facultatif) doit
+ * alors être fourni. Il est **vérifié** contre ses appartenances, jamais fait
+ * confiance. Sans `tenantId`, on prend l'espace dont il est propriétaire, sinon
+ * celui dont il est administrateur ; plusieurs candidats = ambigu, on refuse plutôt
+ * que d'en choisir un au hasard.
+ */
+export function resolveTargetTenant(
+  memberships: readonly Membership[],
+  requestedTenantId: unknown,
+): TenantResolution {
+  if (requestedTenantId !== undefined && requestedTenantId !== null) {
+    if (!isUuid(requestedTenantId)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_BODY',
+        message: "Identifiant d'espace de travail invalide (tenantId).",
+      };
+    }
+    if (!memberships.some((membership) => membership.tenant_id === requestedTenantId)) {
+      return { ok: false, status: 403, code: 'FORBIDDEN' };
+    }
+    return { ok: true, tenantId: requestedTenantId };
+  }
+
+  const owners = memberships.filter((membership) => membership.role === 'owner');
+  const candidates = owners.length > 0 ? owners : memberships;
+
+  if (candidates.length === 0) return { ok: false, status: 403, code: 'FORBIDDEN' };
+  if (candidates.length > 1) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_BODY',
+      message: "Précisez l'espace de travail (tenantId).",
+    };
+  }
+  return { ok: true, tenantId: candidates[0].tenant_id };
+}
 
 // Derrière Caddy : l'URL publique vient des en-têtes de proxy.
 function publicBaseUrl(request: FastifyRequest): string {
@@ -52,7 +110,11 @@ export function registerRepositoryRoutes(app: FastifyInstance): void {
     }
     const userId = authData.user.id;
 
-    const body = (request.body ?? {}) as { fullName?: unknown; defaultBranch?: unknown };
+    const body = (request.body ?? {}) as {
+      fullName?: unknown;
+      defaultBranch?: unknown;
+      tenantId?: unknown;
+    };
     const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
     if (!fullName || fullName.length > FULL_NAME_MAX || !FULL_NAME_PATTERN.test(fullName)) {
       return fail(reply, 400, 'INVALID_BODY');
@@ -68,34 +130,40 @@ export function registerRepositoryRoutes(app: FastifyInstance): void {
       }
     }
 
-    // Le tenant se déduit du JWT, jamais du corps de la requête.
+    // Le tenant ne se déduit plus du seul JWT : un utilisateur peut appartenir à
+    // plusieurs espaces. On lit ses appartenances, puis on vérifie `tenantId` s'il
+    // est fourni (voir resolveTargetTenant).
     const { data: memberships, error: memberError } = await supabase
       .from('tenant_members')
       .select('tenant_id, role')
       .eq('user_id', userId)
       .in('role', ['owner', 'admin'])
-      .order('tenant_id', { ascending: true })
-      .limit(1);
+      .order('tenant_id', { ascending: true });
 
     if (memberError) {
       request.log.error({ userId, err: memberError.message }, 'lecture des appartenances impossible');
       return fail(reply, 500, 'INTERNAL');
     }
-    const membership = memberships?.[0];
-    if (!membership) {
-      return fail(reply, 403, 'FORBIDDEN', "Vous n'avez pas les droits pour ajouter un dépôt.");
-    }
 
-    const plan = await resolveTenantPlan(membership.tenant_id, request.log);
+    const target = resolveTargetTenant((memberships ?? []) as Membership[], body.tenantId);
+    if (!target.ok) {
+      if (target.code === 'FORBIDDEN') {
+        return fail(reply, 403, 'FORBIDDEN', "Vous n'avez pas les droits pour ajouter un dépôt dans cet espace.");
+      }
+      return fail(reply, 400, 'INVALID_BODY', target.message);
+    }
+    const tenantId = target.tenantId;
+
+    const plan = await resolveTenantPlan(tenantId, request.log);
     const limit = plan in PLAN_LIMITS ? PLAN_LIMITS[plan] : PLAN_LIMITS.free;
     if (limit !== null) {
       const { count, error: countError } = await supabase
         .from('repositories')
         .select('id', { count: 'exact', head: true })
-        .eq('tenant_id', membership.tenant_id);
+        .eq('tenant_id', tenantId);
 
       if (countError) {
-        request.log.error({ tenantId: membership.tenant_id, err: countError.message }, 'comptage des dépôts impossible');
+        request.log.error({ tenantId, err: countError.message }, 'comptage des dépôts impossible');
         return fail(reply, 500, 'INTERNAL');
       }
       if ((count ?? 0) >= limit) return fail(reply, 403, 'PLAN_LIMIT');
@@ -104,7 +172,7 @@ export function registerRepositoryRoutes(app: FastifyInstance): void {
     const { data: created, error: insertError } = await supabase
       .from('repositories')
       .insert({
-        tenant_id: membership.tenant_id,
+        tenant_id: tenantId,
         full_name: fullName,
         default_branch: defaultBranch,
         active: true,
@@ -115,7 +183,7 @@ export function registerRepositoryRoutes(app: FastifyInstance): void {
 
     if (insertError) {
       if (insertError.code === '23505') return fail(reply, 409, 'ALREADY_EXISTS');
-      request.log.error({ tenantId: membership.tenant_id, err: insertError.message }, 'insertion du dépôt impossible');
+      request.log.error({ tenantId, err: insertError.message }, 'insertion du dépôt impossible');
       return fail(reply, 500, 'INTERNAL');
     }
 
@@ -136,7 +204,7 @@ export function registerRepositoryRoutes(app: FastifyInstance): void {
     }
 
     request.log.info(
-      { repositoryId: created.id, tenantId: membership.tenant_id, fullName },
+      { repositoryId: created.id, tenantId, fullName },
       'dépôt ajouté',
     );
 

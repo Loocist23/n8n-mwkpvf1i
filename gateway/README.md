@@ -46,15 +46,30 @@ Une livraison rejouée par GitHub est ignorée grâce à l'unicité de `delivery
 
 ## Ajout d'un dépôt
 
-`POST /repositories` avec le JWT Supabase de l'utilisateur. Le tenant est déduit du
-jeton, jamais du corps de la requête.
+`POST /repositories` avec le JWT Supabase de l'utilisateur. Le tenant n'est **pas**
+déduit du seul jeton : un utilisateur peut appartenir à plusieurs espaces de travail,
+il l'indique alors avec `tenantId`.
 
 ```bash
 curl -X POST https://gitwatch-gateway.devaz.fr/repositories \
   -H "Authorization: Bearer <access_token Supabase>" \
   -H "Content-Type: application/json" \
-  -d '{"fullName":"owner/repo","defaultBranch":"main"}'
+  -d '{"fullName":"owner/repo","defaultBranch":"main","tenantId":"<uuid de l’espace>"}'
 ```
+
+### Choix de l'espace de travail
+
+`tenantId` est **facultatif** :
+
+- **fourni** : il est vérifié contre les appartenances de l'utilisateur (`owner` ou
+  `admin` de cet espace). Sinon `403 FORBIDDEN` — on ne se rabat jamais sur un autre
+  espace. Le plan et la limite appliqués sont ceux de cet espace.
+- **absent** : on prend l'espace dont l'utilisateur est **propriétaire**, à défaut
+  celui dont il est **administrateur**. S'il y en a plusieurs, la requête est refusée
+  en `400 INVALID_BODY` (« Précisez l'espace de travail (tenantId). ») plutôt que d'en
+  choisir un au hasard.
+
+Un utilisateur à un seul espace n'a donc rien à changer.
 
 Réponse `201` : le dépôt créé, l'URL du webhook GitHub et son secret. Le secret
 n'est renvoyé qu'ici, il n'est jamais relisible ni journalisé.
@@ -78,10 +93,10 @@ n'est renvoyé qu'ici, il n'est jamais relisible ni journalisé.
 
 | Statut | Code | Cas |
 |---|---|---|
-| 400 | `INVALID_BODY` | `fullName` absent ou mal formé |
+| 400 | `INVALID_BODY` | `fullName` absent ou mal formé, `tenantId` mal formé, ou espace ambigu |
 | 401 | `UNAUTHENTICATED` | JWT absent, invalide ou expiré |
-| 403 | `FORBIDDEN` | l'utilisateur n'est ni owner ni admin |
-| 403 | `PLAN_LIMIT` | limite de dépôts du plan atteinte |
+| 403 | `FORBIDDEN` | l'utilisateur n'est ni owner ni admin de l'espace visé |
+| 403 | `PLAN_LIMIT` | limite de dépôts du plan de cet espace atteinte |
 | 409 | `ALREADY_EXISTS` | dépôt déjà surveillé pour ce tenant |
 | 500 | `INTERNAL` | autre erreur, sans détail technique |
 
@@ -98,10 +113,11 @@ curl -X POST https://gitwatch-gateway.devaz.fr/events/<eventId>/retry \
   -H "Authorization: Bearer <access_token Supabase>"
 ```
 
-Conditions : l'utilisateur doit être membre du tenant de l'événement, et
-l'événement doit être `failed`. La relance remet `status = 'pending'` et vide
-`analysis_error`, sans remettre `analysis_attempts` à zéro : le compteur est
-cumulatif, incrémenté au moment de l'analyse.
+Conditions : l'utilisateur doit être **propriétaire ou administrateur** du tenant de
+l'événement (un `member` est en lecture seule), et l'événement doit être `failed`. La
+relance remet `status = 'pending'` et vide `analysis_error`, sans remettre
+`analysis_attempts` à zéro : le compteur est cumulatif, incrémenté au moment de
+l'analyse.
 
 Réponse `202` : `{ "eventId": "uuid", "status": "pending" }`. Le front suit
 ensuite les changements d'état par Realtime.
@@ -109,13 +125,14 @@ ensuite les changements d'état par Realtime.
 | Statut | Code | Cas |
 |---|---|---|
 | 401 | `UNAUTHENTICATED` | JWT absent, invalide ou expiré |
+| 403 | `FORBIDDEN` | l'utilisateur est `member` du tenant de l'événement |
 | 404 | `NOT_FOUND` | événement inconnu, mal formé, ou d'un autre tenant |
 | 409 | `NOT_RETRYABLE` | l'événement n'est pas en `failed` |
 | 429 | `RETRY_LIMIT` | `analysis_attempts` a atteint 5 |
 | 500 | `INTERNAL` | autre erreur, sans détail technique |
 
 Un événement d'un autre tenant répond `404` et non `403`, pour ne pas révéler son
-existence.
+existence. Un membre du tenant, lui, reçoit bien `403`.
 
 ## Développement
 
