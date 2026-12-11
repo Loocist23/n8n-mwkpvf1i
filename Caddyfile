@@ -29,3 +29,35 @@ aihub.devaz.fr {
 		reverse_proxy artifacts:7801
 	}
 }
+
+# Origine du contenu publié. Un artifact exécute du code arbitraire : servi sur
+# l'origine de la galerie, ce code peut lire le vault avec le Basic du visiteur.
+# Ce bloc ne sert que le contenu et l'API de relecture — ni le vault, ni la
+# galerie, ni /mcp n'y sont joignables.
+content.aihub.devaz.fr {
+	encode zstd gzip
+
+	handle /api/annotate/* {
+		reverse_proxy artifacts:7801
+	}
+
+	handle /assets/* {
+		reverse_proxy artifacts:7801
+	}
+
+	handle /fonts/* {
+		reverse_proxy artifacts:7801
+	}
+
+	handle /p/* {
+		reverse_proxy artifacts:7801
+	}
+
+	handle /raw/* {
+		reverse_proxy artifacts:7801
+	}
+
+	handle {
+		respond 404
+	}
+}
