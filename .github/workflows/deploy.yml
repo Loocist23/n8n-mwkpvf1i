@@ -51,6 +51,10 @@ jobs:
           cd /opt/gitwatch
           git fetch --prune origin
           git reset --hard origin/main
+          # Le reseau de la preprod 2T Alternance est declare « external » dans
+          # docker-compose.override.yml : s'il manquait, ce « up » echouerait pour toute
+          # la stack, n8n compris. On le cree donc avant, sans erreur s'il existe deja.
+          docker network create 2talternance-preprod-edge 2>/dev/null || true
           docker compose up -d --build
           # Le Caddyfile est monte en fichier unique : apres un git reset --hard
           # le fichier est remplace par un nouvel inode et le conteneur garde

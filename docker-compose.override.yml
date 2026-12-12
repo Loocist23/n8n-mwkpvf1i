@@ -1,0 +1,24 @@
+# Caddy sert aussi la preprod de 2T Alternance (preprod.trouvetonalternance.eu et
+# api.preprod.trouvetonalternance.eu), dont les blocs de site vivent dans le Caddyfile
+# importé depuis /etc/caddy/2ta.
+#
+# CE FICHIER EST VERSIONNE A DESSEIN. Il vivait avant uniquement sur le serveur, écrit
+# par 2ta_backend/deploy/preprod/setup-preprod.sh : le déploiement fait
+# « git reset --hard origin/main », donc il disparaissait à la première mise en ligne,
+# et la préprod tombait. Il est ici pour survivre aux déploiements.
+#
+# Le réseau 2talternance-preprod-edge est créé par ce dépôt s'il manque (voir
+# .github/workflows/deploy.yml) : déclaré « external », il ferait échouer tout le
+# « docker compose up » de la stack s'il était absent.
+services:
+  caddy:
+    networks:
+      - gitwatch
+      - preprod-edge
+    volumes:
+      - /opt/2talternance-preprod/caddy:/etc/caddy/2ta:ro
+
+networks:
+  preprod-edge:
+    external: true
+    name: 2talternance-preprod-edge

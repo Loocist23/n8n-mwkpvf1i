@@ -44,6 +44,26 @@ jobs:
             -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
             caddy:2 caddy validate --config /etc/caddy/Caddyfile
 
+      # La preprod de 2T Alternance tombe si l'une de ces lignes disparait : le deploiement
+      # fait « git reset --hard origin/main », donc un ajout fait a la main sur le serveur
+      # ne survit pas. C'est exactement ce qui l'a coupee le 11 decembre 2026.
+      - name: Garde-fous de la preprod 2T Alternance
+        run: |
+          set -euo pipefail
+          grep -qF 'import /etc/caddy/2ta/*.caddy' Caddyfile || {
+            echo "::error::Caddyfile : l'import /etc/caddy/2ta/*.caddy a disparu, la preprod 2T Alternance tombera."
+            exit 1
+          }
+          grep -qF '/opt/2talternance-preprod/caddy:/etc/caddy/2ta:ro' docker-compose.override.yml || {
+            echo "::error::docker-compose.override.yml : le montage de /etc/caddy/2ta a disparu."
+            exit 1
+          }
+          grep -qF '2talternance-preprod-edge' docker-compose.override.yml || {
+            echo "::error::docker-compose.override.yml : le reseau 2talternance-preprod-edge a disparu."
+            exit 1
+          }
+          echo "Caddyfile et override : la preprod 2T Alternance est toujours servie."
+
   workflows:
     name: Workflows n8n
     runs-on: ubuntu-latest
