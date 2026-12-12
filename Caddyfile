@@ -61,3 +61,9 @@ content.aihub.devaz.fr {
 		respond 404
 	}
 }
+
+# Preprod de 2T Alternance (deploy/preprod/caddy/preprod.caddy du depot 2ta_backend).
+# Cette ligne est versionnee a dessein : le deploiement fait « git reset --hard origin/main »,
+# donc un import ajoute a la main sur le serveur disparait au deploiement suivant — cest
+# exactement ce qui a coupe la preprod le 11 decembre 2026.
+import /etc/caddy/2ta/*.caddy
